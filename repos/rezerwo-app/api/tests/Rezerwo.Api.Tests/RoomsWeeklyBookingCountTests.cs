@@ -161,6 +161,44 @@ public sealed class RoomsWeeklyBookingCountTests
         Assert.That(await client.GetStringAsync("/bookings?mine=true"), Does.Not.Contain(Field));
     }
 
+    // Warsaw local day 2026-12-01 (CET): 2026-11-30T23:00Z .. 2026-12-01T23:00Z.
+    [Test]
+    public async Task Availability_returns_only_bookings_overlapping_the_local_day_in_start_order()
+    {
+        using var app = new ApiFactory();
+        using var client = CreateClient(app);
+        await ReplaceBookings(
+            app,
+            Booking(1, "2026-12-01T12:00:00Z", "2026-12-01T13:00:00Z"),
+            // Crosses local midnight, overlaps the day.
+            Booking(1, "2026-11-30T22:30:00Z", "2026-11-30T23:30:00Z"),
+            // Previous local day, ended before the day starts.
+            Booking(1, "2026-11-30T21:00:00Z", "2026-11-30T22:00:00Z"),
+            // Next local day.
+            Booking(1, "2026-12-01T23:00:00Z", "2026-12-02T00:00:00Z")
+        );
+
+        var slots = await client.GetFromJsonAsync<JsonElement[]>(
+            "/rooms/1/availability?date=2026-12-01"
+        );
+
+        var starts = slots!
+            .Select(s => DateTimeOffset.Parse(
+                s.GetProperty("startsAtUtc").GetString()!,
+                System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.AssumeUniversal
+            ))
+            .ToArray();
+        Assert.That(
+            starts,
+            Is.EqualTo(new[]
+            {
+                DateTimeOffset.Parse("2026-11-30T22:30:00Z"),
+                DateTimeOffset.Parse("2026-12-01T12:00:00Z"),
+            })
+        );
+    }
+
     [TestCase("2026-03-23T04:59:59.9999999Z", 0)]
     [TestCase("2026-03-23T05:00:00Z", 1)]
     [TestCase("2026-03-23 05:00:00", 1)]
